@@ -34,22 +34,23 @@ class AccountMove(models.Model):
 class AccountMoveLine(models.Model):
     _inherit = "account.move.line"
 
-    @api.depends('product_id', 'account_id', 'partner_id', 'date')
-    def _compute_analytic_tag_ids(self):
-        for record in self:
-            if not record.exclude_from_invoice_tab or not record.move_id.is_invoice(include_receipts=True):
-                rec = self.env['account.analytic.default'].account_get(
-                    product_id=record.product_id.id,
-                    partner_id=record.partner_id.commercial_partner_id.id or record.move_id.partner_id.commercial_partner_id.id,
-                    account_id=record.account_id.id,
-                    user_id=record.env.uid,
-                    date=record.date,
-                    company_id=record.move_id.company_id.id
-                )
-                if rec:
-                    record.analytic_tag_ids = rec.analytic_tag_ids
-                    
-            if not record.analytic_account_id and record.product_id:
-                record.analytic_account_id = record.product_id.categ_id.analytic_account_id.id
+    def _compute_analytic_distribution(self):
+        """Si la línea de producto queda sin distribución analítica (ni modelos de
+        distribución ni otra regla estándar la llenaron), usar la cuenta analítica
+        configurada en la categoría del producto al 100 %.
+
+        Se mantienen las dependencias estándar (account_id, partner_id, product_id).
+        analytic_account_id de la categoría es company_dependent: se lee con la
+        empresa de la línea.
+        """
+        super()._compute_analytic_distribution()
+        for line in self:
+            if line.analytic_distribution or line.display_type != 'product' or not line.product_id:
+                continue
+            categoria = line.product_id.categ_id.with_company(line.company_id)
+            cuenta = categoria.analytic_account_id
+            # La cuenta debe ser compartida o de la empresa (o una empresa padre) de la línea
+            if cuenta and (not cuenta.company_id or cuenta.company_id in line.company_id.parent_ids):
+                line.analytic_distribution = {str(cuenta.id): 100}
 
 
